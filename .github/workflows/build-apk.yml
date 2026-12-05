@@ -33,6 +33,7 @@ jobs:
         run: |
           set -e
           ZIP=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+
           if [ -n "$ZIP" ]; then
             mkdir -p extracted
             unzip -oq "$ZIP" -d extracted
@@ -42,9 +43,11 @@ jobs:
         id: project
         run: |
           set -e
+
           FILE=$(find . -type f \
             \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path "*/.gradle/*" | head -n 1)
+            -not -path "*/.gradle/*" \
+            | head -n 1)
 
           if [ -z "$FILE" ]; then
             echo "Project Android tidak ditemukan!"
@@ -66,6 +69,24 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Membuat debug keystore sebelum build
+      - name: Generate Debug Keystore
+        run: |
+          set -e
+
+          mkdir -p extracted
+
+          keytool -genkeypair \
+            -v \
+            -keystore extracted/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Build APK
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
@@ -81,7 +102,9 @@ jobs:
       - name: Find APK
         run: |
           set -e
+
           mkdir -p apk-output
+
           APK=$(find . -type f \
             -path "*/build/outputs/apk/debug/*.apk" \
             | head -n 1)
