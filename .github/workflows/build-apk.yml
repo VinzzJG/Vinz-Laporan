@@ -2,20 +2,12 @@
 name: Build Vinz Laporan APK
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: vinz-laporan-build
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -24,100 +16,93 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Build Tools
-        run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
       - name: Locate Project
         id: project
         shell: bash
         run: |
           set -e
-          PROJECT_DIR=""
+          PROJECT=""
 
-          if [ -f "gradlew" ]; then
-            PROJECT_DIR="."
-          elif [ -f "settings.gradle" ] || [ -f "settings.gradle.kts" ]; then
-            PROJECT_DIR="."
+          if [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then
+            PROJECT="."
           else
-            ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1 || true)
-
-            if [ -n "$ZIP_FILE" ]; then
+            ZIP=$(find . -maxdepth 2 -name "*.zip" | head -n 1 || true)
+            if [ -n "$ZIP" ]; then
               mkdir -p extracted
-              unzip -q "$ZIP_FILE" -d extracted
+              unzip -oq "$ZIP" -d extracted
             fi
 
-            FOUND=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" -o -name "gradlew" \) | head -n 1 || true)
+            FOUND=$(find . -type f \( \
+              -name settings.gradle -o \
+              -name settings.gradle.kts \
+            \) -not -path "*/.gradle/*" | head -n 1 || true)
 
             if [ -n "$FOUND" ]; then
-              PROJECT_DIR=$(dirname "$FOUND")
+              PROJECT=$(dirname "$FOUND")
             fi
           fi
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android Gradle project tidak ditemukan."
-            echo "Pastikan ZIP berisi project Android lengkap."
-            find . -maxdepth 4 -type f | head -n 100
+          if [ -z "$PROJECT" ]; then
+            echo "Android Gradle project tidak ditemukan!"
             exit 1
           fi
 
-          PROJECT_DIR=$(realpath "$PROJECT_DIR")
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Project ditemukan: $PROJECT_DIR"
+          echo "project_dir=$(realpath "$PROJECT")" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare Gradle Wrapper
+      - name: Install Android SDK Packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Prepare Gradle
         working-directory: ${{ steps.project.outputs.project_dir }}
-        shell: bash
         run: |
           if [ ! -f gradlew ]; then
-            if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
-              VERSION=$(grep -oP 'gradle-\K[0-9.]+(?=-)' gradle/wrapper/gradle-wrapper.properties | head -n 1)
-              VERSION=${VERSION:-8.9}
-              gradle wrapper --gradle-version "$VERSION"
-            else
-              echo "Gradle wrapper tidak tersedia."
-              exit 1
-            fi
+            echo "gradlew tidak ditemukan!"
+            exit 1
           fi
           chmod +x gradlew
 
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: ${{ steps.project.outputs.project_dir }}
         run: |
-          set -o pipefail
           ./gradlew assembleDebug \
             --no-daemon \
             --stacktrace
 
-      - name: Find APK
-        id: apk
+      - name: Collect APK
         working-directory: ${{ steps.project.outputs.project_dir }}
-        shell: bash
         run: |
-          APK=$(find . -type f -path "*/build/outputs/apk/debug/*.apk" | head -n 1)
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+
+          APK=$(find . -type f \
+            -path "*/build/outputs/apk/debug/*.apk" \
+            | head -n 1)
 
           if [ -z "$APK" ]; then
             echo "APK tidak ditemukan!"
             exit 1
           fi
 
-          mkdir -p "$GITHUB_WORKSPACE/apk-output"
           cp "$APK" "$GITHUB_WORKSPACE/apk-output/Vinz-Laporan.apk"
-          echo "APK berhasil ditemukan."
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Vinz-Laporan-APK
